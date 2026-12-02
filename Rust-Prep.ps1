@@ -92,11 +92,7 @@ function New-Day {
 
     Write-Host "Day $day file: Creating at $dayPath" -NoNewline
     $dayTemplatePath = Join-Path $yearPath "src\dayTemplate.rs"
-    $dayTemplate = Get-Content -Path $dayTemplatePath
-    $dayTemplate = $dayTemplate -replace "XXX2dayXXX", $twoDigitDay
-    $dayTemplate = $dayTemplate -replace "XXXdayXXX", $day
-    Write-Host " - Updating content" -NoNewline
-    Set-Content -Path $dayPath -Value $dayTemplate
+    Copy-Item -LiteralPath $dayTemplatePath -Destination $dayPath
     Write-Host " - Updating main.rs" -NoNewline
     Update-MainRsDay -day $day -year $year
     Write-Host " - Done"

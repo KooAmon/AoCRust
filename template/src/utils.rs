@@ -50,35 +50,29 @@ pub fn load_input(day: u8) -> String {
     }
 }
 
-pub trait AoCDay {
-    fn new(part1: bool, part2: bool) -> Self;
-    fn part1(&self) -> (u8, String);
-    fn part2(&self) -> (u8, String);
-    fn should_run_part1(&self) -> bool;
-    fn should_run_part2(&self) -> bool;
-
-    fn run(&self) {
-        if self.should_run_part1() {
-            let started = Instant::now();
-            let part1 = self.part1();
-            let elapsed = started.elapsed();
-            println!("Day{:02} Part 1: {} ({})", part1.0, part1.1, PrettyDuration(elapsed));
-        }
-
-        if self.should_run_part2() {
-            let started = Instant::now();
-            let part2 = self.part2();
-            let elapsed = started.elapsed();
-            println!("Day{:02} Part 2: {} ({})", part2.0, part2.1, PrettyDuration(elapsed));
-        }
-    }
-}
-
 pub struct DayRunner {
     pub day: u8,
     pub name: &'static str,
-    pub run: fn(bool, bool),
-    pub benchmark: fn(bool, bool, &mut Benchmark),
+    pub part1: fn(&str) -> String,
+    pub part2: fn(&str) -> String,
+}
+
+impl DayRunner {
+    pub fn run(&self, input: &str, part1: bool, part2: bool) {
+        if part1 {
+            let started = Instant::now();
+            let answer = (self.part1)(input);
+            let elapsed = started.elapsed();
+            println!("Day{:02} Part 1: {} ({})", self.day, answer, PrettyDuration(elapsed));
+        }
+
+        if part2 {
+            let started = Instant::now();
+            let answer = (self.part2)(input);
+            let elapsed = started.elapsed();
+            println!("Day{:02} Part 2: {} ({})", self.day, answer, PrettyDuration(elapsed));
+        }
+    }
 }
 
 /// Local wrapper for pretty-printing durations.
@@ -137,23 +131,23 @@ impl Benchmark {
             .record(part1, part2);
     }
 
-    pub fn measure(&mut self, day: &impl AoCDay) {
+    pub fn measure(&mut self, day: &DayRunner, input: &str, part1: bool, part2: bool) {
         self.current_run = 0;
-        day.run();
+        day.run(input, part1, part2);
 
         while self.next_run().is_some() {
-            if day.should_run_part1() {
+            if part1 {
                 let started = Instant::now();
-                let result = black_box(black_box(day).part1());
+                let _answer = black_box(black_box(day.part1)(black_box(input)));
                 let elapsed = started.elapsed();
-                self.record(result.0, Some(elapsed), None);
+                self.record(day.day, Some(elapsed), None);
             }
 
-            if day.should_run_part2() {
+            if part2 {
                 let started = Instant::now();
-                let result = black_box(black_box(day).part2());
+                let _answer = black_box(black_box(day.part2)(black_box(input)));
                 let elapsed = started.elapsed();
-                self.record(result.0, None, Some(elapsed));
+                self.record(day.day, None, Some(elapsed));
             }
         }
     }
@@ -285,41 +279,57 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    struct CountingDay {
-        day: u8,
-        run_part1: bool,
-        run_part2: bool,
-        part1_calls: Cell<usize>,
-        part2_calls: Cell<usize>,
+    mod unfinished_day {
+        include!("dayTemplate.rs");
     }
 
-    impl AoCDay for CountingDay {
-        fn new(part1: bool, part2: bool) -> Self {
-            Self {
-                day: 1,
-                run_part1: part1,
-                run_part2: part2,
-                part1_calls: Cell::new(0),
-                part2_calls: Cell::new(0),
-            }
-        }
+    const INPUT: &str = "  raw puzzle input\r\n\n";
 
-        fn part1(&self) -> (u8, String) {
-            self.part1_calls.set(self.part1_calls.get() + 1);
-            (self.day, "one".to_string())
-        }
+    thread_local! {
+        static PART1_CALLS: Cell<usize> = const { Cell::new(0) };
+        static PART2_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
 
-        fn part2(&self) -> (u8, String) {
-            self.part2_calls.set(self.part2_calls.get() + 1);
-            (self.day, "two".to_string())
+    fn counting_day(day: u8) -> DayRunner {
+        DayRunner {
+            day,
+            name: "counting",
+            part1: |input| {
+                assert_eq!(input, INPUT);
+                PART1_CALLS.set(PART1_CALLS.get() + 1);
+                "one".to_string()
+            },
+            part2: |input| {
+                assert_eq!(input, INPUT);
+                PART2_CALLS.set(PART2_CALLS.get() + 1);
+                "two".to_string()
+            },
         }
+    }
 
-        fn should_run_part1(&self) -> bool {
-            self.run_part1
-        }
+    #[test]
+    fn unfinished_template_runs_and_benchmarks() {
+        let day = DayRunner {
+            day: 1,
+            name: "dayTemplate",
+            part1: unfinished_day::part1,
+            part2: unfinished_day::part2,
+        };
+        day.run(INPUT, true, true);
 
-        fn should_run_part2(&self) -> bool {
-            self.run_part2
+        let mut benchmark = Benchmark::new(1);
+        benchmark.measure(&day, INPUT, true, true);
+    }
+
+    #[test]
+    fn runner_calls_only_selected_parts_with_unchanged_input() {
+        for (part1, part2) in [(true, false), (false, true), (true, true), (false, false)] {
+            PART1_CALLS.set(0);
+            PART2_CALLS.set(0);
+            counting_day(1).run(INPUT, part1, part2);
+
+            assert_eq!(PART1_CALLS.get(), usize::from(part1));
+            assert_eq!(PART2_CALLS.get(), usize::from(part2));
         }
     }
 
@@ -327,13 +337,15 @@ mod tests {
     fn measurement_records_selected_parts_without_counting_the_warmup() {
         for times in [1, 3, u8::MAX] {
             for (part1, part2) in [(true, false), (false, true), (true, true)] {
-                let day = CountingDay::new(part1, part2);
+                PART1_CALLS.set(0);
+                PART2_CALLS.set(0);
+                let day = counting_day(1);
                 let mut benchmark = Benchmark::new(times);
-                benchmark.measure(&day);
+                benchmark.measure(&day, INPUT, part1, part2);
 
                 let calls = usize::from(times) + 1;
-                assert_eq!(day.part1_calls.get(), if part1 { calls } else { 0 });
-                assert_eq!(day.part2_calls.get(), if part2 { calls } else { 0 });
+                assert_eq!(PART1_CALLS.get(), if part1 { calls } else { 0 });
+                assert_eq!(PART2_CALLS.get(), if part2 { calls } else { 0 });
                 assert_eq!(benchmark.current_run, times);
                 let results = &benchmark.results[&1];
                 assert_eq!(results.part1.len(), if part1 { usize::from(times) } else { 0 });
@@ -344,14 +356,16 @@ mod tests {
 
     #[test]
     fn measurement_starts_a_fresh_batch_for_each_day() {
+        PART1_CALLS.set(0);
+        PART2_CALLS.set(0);
         let mut benchmark = Benchmark::new(2);
-        let first = CountingDay::new(true, false);
-        let second = CountingDay { day: 2, ..CountingDay::new(false, true) };
-        benchmark.measure(&first);
-        benchmark.measure(&second);
+        let first = counting_day(1);
+        let second = counting_day(2);
+        benchmark.measure(&first, INPUT, true, false);
+        benchmark.measure(&second, INPUT, false, true);
 
-        assert_eq!(first.part1_calls.get(), 3);
-        assert_eq!(second.part2_calls.get(), 3);
+        assert_eq!(PART1_CALLS.get(), 3);
+        assert_eq!(PART2_CALLS.get(), 3);
         assert_eq!(benchmark.results.len(), 2);
         assert_eq!(benchmark.results[&1].part1.len(), 2);
         assert_eq!(benchmark.results[&2].part2.len(), 2);
