@@ -138,6 +138,12 @@ function New-DayInput {
             "upgrade-insecure-requests"="1"
         }
 
+    if ($content.StatusCode -ne 200) {
+        Write-Warning "Failed to fetch input for day $day, year $year. Please check your session.txt and internet connection."
+
+        return
+    }
+
     Write-Host " - Writing content" -NoNewline
     New-Item -Path $dayInputPath -ItemType File -Force | Out-Null
     Set-Content -Path $dayInputPath -Value $content.Content

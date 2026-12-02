@@ -107,6 +107,17 @@ To run a specific day and part, you can set the day and the 'part1' or 'part2' p
 cargo run -- --day 1 --part1
 ```
 
+### Benchmarking
+
+Use `--benchmark N` (or `-b N`) to measure each selected part 1-255 times. Release builds give more representative timings.
+
+```powershell
+cargo run --release -- --benchmark 100
+cargo run --release -- --day 1 --part1 --benchmark 100
+```
+
+Each day loads its input once and runs one warm-up, which prints the answers with their usual timings but is excluded from the summary. The measured runs do not print their answers. The final summary shows the sample count, minimum, maximum, average, and median for each selected day and part. Input loading and console output are outside the measured sections. Benchmarking cannot be combined with `--concurrent`.
+
 ### How to Update a part of a day
 
 The code is already setup to be modular. Each day has its own module under the year directory. You can modify the code for each day in its respective module file.
@@ -121,23 +132,28 @@ Notice the example below for Day 1:
 // Example: src/day01.rs
 use crate::utils::{AoCDay, load_input};
 
-pub struct Day01(String);
+pub struct Day01(String, bool, bool);
 
-pub fn run() {
-    let day = Day01::new();
+pub fn run(part1: bool, part2: bool) {
+    let day = Day01::new(part1, part2);
     day.run();
 }
 
+pub fn benchmark(part1: bool, part2: bool, benchmark: &mut crate::utils::Benchmark) {
+    let day = Day01::new(part1, part2);
+    benchmark.measure(&day);
+}
+
 impl AoCDay for Day01 {
-    fn new() -> Self {
-        Self(load_input(1))
+    fn new(part1: bool, part2: bool) -> Self {
+        Self(load_input(1), part1, part2)
     }
 
-    fn part1(&self) -> (u8, usize) {
-        return (1, self.0.len() - 2*(self.0.matches(')').count()));
+    fn part1(&self) -> (u8, String) {
+        return (1, (self.0.len() - 2 * self.0.matches(')').count()).to_string());
     }
 
-    fn part2(&self) -> (u8, usize) {
+    fn part2(&self) -> (u8, String) {
         let mut floor: i32 = 0;
 
         for (i, c) in self.0.chars().enumerate() {
@@ -147,14 +163,22 @@ impl AoCDay for Day01 {
                 _   => panic!("Unexpected character"),
             };
 
-            if floor < 0 { return (1, i + 1); }
+            if floor < 0 { return (1, (i + 1).to_string()); }
         }
 
         panic!("Never entered the basement");
     }
+
+    fn should_run_part1(&self) -> bool {
+        self.1
+    }
+
+    fn should_run_part2(&self) -> bool {
+        self.2
+    }
 }
 ```
 
-Each part returns a tuple where the first element is the part number and the second element is the result.
+Each part returns a tuple where the first element is the day number and the second element is the result as a string.
 
 This structure allows for the days to be ran asynchronously and independently but still be organized under a common interface.

@@ -7,6 +7,11 @@ pub fn run(part1: bool, part2: bool) {
     day.run();
 }
 
+pub fn benchmark(part1: bool, part2: bool, benchmark: &mut crate::utils::Benchmark) {
+    let day = DayXXX2dayXXX::new(part1, part2);
+    benchmark.measure(&day);
+}
+
 impl AoCDay for DayXXX2dayXXX {
     fn new(part1: bool, part2: bool) -> Self {
         Self(load_input(XXX2dayXXX), part1, part2)
