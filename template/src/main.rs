@@ -1,4 +1,4 @@
-use crate::utils::{Args, Benchmark, DayRunner};
+use crate::utils::{Args, Benchmark, DayRunner, load_input};
 use clap::Parser;
 
 // Macro to automatically generate module declarations and runners
@@ -21,8 +21,8 @@ macro_rules! aoc_days {
                                              .and_then(|s| s.parse::<u8>().ok())
                                              .unwrap(),
                         name: stringify!($day),
-                        run: $day::run,
-                        benchmark: $day::benchmark,
+                        part1: $day::part1,
+                        part2: $day::part2,
                     },
                 )*
             ];
@@ -51,7 +51,8 @@ macro_rules! aoc_days {
 
                 for runner in days_to_run {
                     println!("Benchmarking {} (runs: {}, plus one warm-up)", runner.name, times);
-                    (runner.benchmark)(part1, part2, &mut benchmark);
+                    let input = load_input(runner.day);
+                    benchmark.measure(&runner, &input, part1, part2);
                 }
 
                 println!("\nBenchmark results:");
@@ -62,7 +63,8 @@ macro_rules! aoc_days {
                                                .map(|runner| {
                                                    tokio::spawn(async move {
                                                        println!("Running {}", runner.name);
-                                                       (runner.run)(part1, part2);
+                                                       let input = load_input(runner.day);
+                                                       runner.run(&input, part1, part2);
                                                    })
                                                })
                                                .collect();
@@ -75,7 +77,8 @@ macro_rules! aoc_days {
                 // Run days sequentially
                 for runner in days_to_run {
                     println!("Running {}", runner.name);
-                    (runner.run)(part1, part2);
+                    let input = load_input(runner.day);
+                    runner.run(&input, part1, part2);
                 }
             }
         }

@@ -124,61 +124,31 @@ The code is already setup to be modular. Each day has its own module under the y
 
 Since running the Rust-Prep.ps1 script creates boilerplate code and downloads the input for the day, you can focus on implementing the logic for each day's challenge.
 
-The logic for each day should be implemented in the `part1` and `part2` methods of the respective day's struct.
+Each generated day file contains only the `part1` and `part2` functions. Each receives the raw input as `&str` and returns its answer as a `String`. Their default bodies return an empty string, so unfinished days compile and run without panicking. Replace those bodies with your puzzle logic, and add private helpers or types when useful.
 
 Notice the example below for Day 1:
 
 ```rust
 // Example: src/day01.rs
-use crate::utils::{AoCDay, load_input};
-
-pub struct Day01(String, bool, bool);
-
-pub fn run(part1: bool, part2: bool) {
-    let day = Day01::new(part1, part2);
-    day.run();
+pub fn part1(input: &str) -> String {
+    return (input.len() - 2 * input.matches(')').count()).to_string();
 }
 
-pub fn benchmark(part1: bool, part2: bool, benchmark: &mut crate::utils::Benchmark) {
-    let day = Day01::new(part1, part2);
-    benchmark.measure(&day);
-}
+pub fn part2(input: &str) -> String {
+    let mut floor: i32 = 0;
 
-impl AoCDay for Day01 {
-    fn new(part1: bool, part2: bool) -> Self {
-        Self(load_input(1), part1, part2)
+    for (i, c) in input.chars().enumerate() {
+        floor += match c {
+            '(' => 1,
+            ')' => -1,
+            _   => panic!("Unexpected character"),
+        };
+
+        if floor < 0 { return (i + 1).to_string(); }
     }
 
-    fn part1(&self) -> (u8, String) {
-        return (1, (self.0.len() - 2 * self.0.matches(')').count()).to_string());
-    }
-
-    fn part2(&self) -> (u8, String) {
-        let mut floor: i32 = 0;
-
-        for (i, c) in self.0.chars().enumerate() {
-            floor += match c {
-                '(' => 1,
-                ')' => -1,
-                _   => panic!("Unexpected character"),
-            };
-
-            if floor < 0 { return (1, (i + 1).to_string()); }
-        }
-
-        panic!("Never entered the basement");
-    }
-
-    fn should_run_part1(&self) -> bool {
-        self.1
-    }
-
-    fn should_run_part2(&self) -> bool {
-        self.2
-    }
+    panic!("Never entered the basement");
 }
 ```
 
-Each part returns a tuple where the first element is the day number and the second element is the result as a string.
-
-This structure allows for the days to be ran asynchronously and independently but still be organized under a common interface.
+The shared runner loads input once per day, passes it unchanged to the selected parts, and handles day numbers, timing, concurrent execution, and benchmarking. Registration stays in `main.rs` as `aoc_days!(day01, day02, ...)`.
