@@ -1,4 +1,4 @@
-use crate::utils::Args;
+use crate::utils::{Args, Benchmark, DayRunner};
 use clap::Parser;
 
 // Macro to automatically generate module declarations and runners
@@ -14,46 +14,58 @@ macro_rules! aoc_days {
             let args = Args::parse();
 
             // Map day names to numbers and runner functions
-            let day_runners: Vec<(u8, &str, fn(bool, bool))> = vec![
+            let day_runners: Vec<DayRunner> = vec![
                 $(
-                    (
-                        stringify!($day)
-                            .strip_prefix("day")
-                            .and_then(|s| s.parse::<u8>().ok())
-                            .unwrap(),
-                        stringify!($day),
-                        $day::run,
-                    ),
+                    DayRunner {
+                        day: stringify!($day).strip_prefix("day")
+                                             .and_then(|s| s.parse::<u8>().ok())
+                                             .unwrap(),
+                        name: stringify!($day),
+                        run: $day::run,
+                        benchmark: $day::benchmark,
+                    },
                 )*
             ];
 
             // Filter days based on CLI argument
             let days_to_run: Vec<_> = if let Some(day_num) = args.day {
-                day_runners
-                    .into_iter()
-                    .filter(|(num, _, _)| *num == day_num)
-                    .collect()
+                day_runners.into_iter()
+                           .filter(|runner| runner.day == day_num)
+                           .collect()
             } else {
                 day_runners
             };
 
             if days_to_run.is_empty() {
-                eprintln!("Error: Day {} not found or not implemented", args.day.unwrap());
-                return;
+                match args.day {
+                    Some(day) => eprintln!("Error: Day {} not found or not implemented", day),
+                    None      => eprintln!("Error: No days are registered"),
+                }
+
+                std::process::exit(1);
             }
 
-            if args.concurrent {
+            let (part1, part2) = args.parts_to_run();
+            if let Some(times) = args.benchmark {
+                let mut benchmark = Benchmark::new(times);
+
+                for runner in days_to_run {
+                    println!("Benchmarking {} (runs: {}, plus one warm-up)", runner.name, times);
+                    (runner.benchmark)(part1, part2, &mut benchmark);
+                }
+
+                println!("\nBenchmark results:");
+                print!("{}", benchmark);
+            } else if args.concurrent {
                 // Run each day concurrently
-                let (part1, part2) = args.parts_to_run();
-                let tasks: Vec<_> = days_to_run
-                    .into_iter()
-                    .map(|(_, name, run_fn)| {
-                        tokio::spawn(async move {
-                            println!("Running {}", name);
-                            run_fn(part1, part2);
-                        })
-                    })
-                    .collect();
+                let tasks: Vec<_> = days_to_run.into_iter()
+                                               .map(|runner| {
+                                                   tokio::spawn(async move {
+                                                       println!("Running {}", runner.name);
+                                                       (runner.run)(part1, part2);
+                                                   })
+                                               })
+                                               .collect();
 
                 // Wait for all tasks to complete
                 for task in tasks {
@@ -61,10 +73,9 @@ macro_rules! aoc_days {
                 }
             } else {
                 // Run days sequentially
-                let (part1, part2) = args.parts_to_run();
-                for (_, name, run_fn) in days_to_run {
-                    println!("Running {}", name);
-                    run_fn(part1, part2);
+                for runner in days_to_run {
+                    println!("Running {}", runner.name);
+                    (runner.run)(part1, part2);
                 }
             }
         }

@@ -1,5 +1,5 @@
 use clap::Parser;
-use std::{ collections::HashMap, fmt::Display, time::{ Duration, Instant } };
+use std::{ collections::HashMap, fmt::Display, hint::black_box, time::{ Duration, Instant } };
 
 /// Advent of Code 2015 Solutions
 #[derive(Parser, Debug)]
@@ -22,8 +22,8 @@ pub struct Args {
     #[arg(short, long, default_value_t = false)]
     pub concurrent: bool,
 
-    /// Benchmark 1 to 255 times
-    #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..=255))]
+    /// Benchmark each selected part 1 to 255 times, after one warm-up
+    #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..=255), conflicts_with = "concurrent")]
     pub benchmark: Option<u8>,
 }
 
@@ -74,6 +74,13 @@ pub trait AoCDay {
     }
 }
 
+pub struct DayRunner {
+    pub day: u8,
+    pub name: &'static str,
+    pub run: fn(bool, bool),
+    pub benchmark: fn(bool, bool, &mut Benchmark),
+}
+
 /// Local wrapper for pretty-printing durations.
 pub struct PrettyDuration(pub Duration);
 
@@ -86,9 +93,10 @@ impl Display for PrettyDuration {
                                        else                       { (nanos as f64, "ns") };
 
         let mut s = format!("{:.2}", value);
+
         if s.contains('.') {
             while s.ends_with('0') { s.pop(); }
-            if s.ends_with('.') { s.pop(); }
+            if s.ends_with('.')    { s.pop(); }
         };
 
         return write!(f, "{}{}", s, unit);
@@ -127,6 +135,42 @@ impl Benchmark {
             .entry(day)
             .or_insert_with(|| BenchmarkDayResults::new(self.times))
             .record(part1, part2);
+    }
+
+    pub fn measure(&mut self, day: &impl AoCDay) {
+        self.current_run = 0;
+        day.run();
+
+        while self.next_run().is_some() {
+            if day.should_run_part1() {
+                let started = Instant::now();
+                let result = black_box(black_box(day).part1());
+                let elapsed = started.elapsed();
+                self.record(result.0, Some(elapsed), None);
+            }
+
+            if day.should_run_part2() {
+                let started = Instant::now();
+                let result = black_box(black_box(day).part2());
+                let elapsed = started.elapsed();
+                self.record(result.0, None, Some(elapsed));
+            }
+        }
+    }
+}
+
+impl Display for Benchmark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut days: Vec<_> = self.results.iter().collect();
+        days.sort_unstable_by_key(|entry| *entry.0);
+
+        for (day, results) in days {
+            for (part, results) in [(1, &results.part1), (2, &results.part2)] {
+                if !results.is_empty() { writeln!(f, "Day{:02} Part {}: {}", day, part, results)?; }
+            }
+        }
+
+        return Ok(());
     }
 }
 
@@ -221,6 +265,15 @@ impl BenchmarkDayPartResults {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BenchmarkRunResult(pub Duration);
 
+impl Display for BenchmarkDayPartResults {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Some(min), Some(max), Some(avg), Some(median)) = (self.min(), self.max(), self.avg(), self.median())
+        else { return f.write_str("not run"); };
+
+        return write!(f, "runs: {}, min: {}, max: {}, avg: {}, median: {}", self.len(), PrettyDuration(min), PrettyDuration(max), PrettyDuration(avg), PrettyDuration(median));
+    }
+}
+
 impl Display for BenchmarkRunResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         return PrettyDuration(self.0).fmt(f);
@@ -230,6 +283,98 @@ impl Display for BenchmarkRunResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    struct CountingDay {
+        day: u8,
+        run_part1: bool,
+        run_part2: bool,
+        part1_calls: Cell<usize>,
+        part2_calls: Cell<usize>,
+    }
+
+    impl AoCDay for CountingDay {
+        fn new(part1: bool, part2: bool) -> Self {
+            Self {
+                day: 1,
+                run_part1: part1,
+                run_part2: part2,
+                part1_calls: Cell::new(0),
+                part2_calls: Cell::new(0),
+            }
+        }
+
+        fn part1(&self) -> (u8, String) {
+            self.part1_calls.set(self.part1_calls.get() + 1);
+            (self.day, "one".to_string())
+        }
+
+        fn part2(&self) -> (u8, String) {
+            self.part2_calls.set(self.part2_calls.get() + 1);
+            (self.day, "two".to_string())
+        }
+
+        fn should_run_part1(&self) -> bool {
+            self.run_part1
+        }
+
+        fn should_run_part2(&self) -> bool {
+            self.run_part2
+        }
+    }
+
+    #[test]
+    fn measurement_records_selected_parts_without_counting_the_warmup() {
+        for times in [1, 3, u8::MAX] {
+            for (part1, part2) in [(true, false), (false, true), (true, true)] {
+                let day = CountingDay::new(part1, part2);
+                let mut benchmark = Benchmark::new(times);
+                benchmark.measure(&day);
+
+                let calls = usize::from(times) + 1;
+                assert_eq!(day.part1_calls.get(), if part1 { calls } else { 0 });
+                assert_eq!(day.part2_calls.get(), if part2 { calls } else { 0 });
+                assert_eq!(benchmark.current_run, times);
+                let results = &benchmark.results[&1];
+                assert_eq!(results.part1.len(), if part1 { usize::from(times) } else { 0 });
+                assert_eq!(results.part2.len(), if part2 { usize::from(times) } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn measurement_starts_a_fresh_batch_for_each_day() {
+        let mut benchmark = Benchmark::new(2);
+        let first = CountingDay::new(true, false);
+        let second = CountingDay { day: 2, ..CountingDay::new(false, true) };
+        benchmark.measure(&first);
+        benchmark.measure(&second);
+
+        assert_eq!(first.part1_calls.get(), 3);
+        assert_eq!(second.part2_calls.get(), 3);
+        assert_eq!(benchmark.results.len(), 2);
+        assert_eq!(benchmark.results[&1].part1.len(), 2);
+        assert_eq!(benchmark.results[&2].part2.len(), 2);
+    }
+
+    #[test]
+    fn summary_orders_days_and_omits_unselected_parts() {
+        let mut benchmark = Benchmark::new(2);
+        benchmark.record(2, None, Some(Duration::from_nanos(8)));
+        benchmark.record(1, Some(Duration::from_nanos(1)), None);
+        benchmark.record(1, Some(Duration::from_nanos(3)), None);
+        assert_eq!(format!("{}", benchmark), concat!(
+            "Day01 Part 1: runs: 2, min: 1ns, max: 3ns, avg: 2ns, median: 2ns\n",
+            "Day02 Part 2: runs: 1, min: 8ns, max: 8ns, avg: 8ns, median: 8ns\n",
+        ));
+    }
+
+    #[test]
+    fn benchmark_and_concurrent_arguments_conflict() {
+        let error = Args::try_parse_from(["rustaoc", "--benchmark", "2", "--concurrent"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
 
     #[test]
     fn empty_parts_have_no_statistics() {
