@@ -1,101 +1,5 @@
-use clap::Parser;
-use std::{ collections::HashMap, fmt::Display, hint::black_box, time::{ Duration, Instant } };
-
-/// Advent of Code 2015 Solutions
-#[derive(Parser, Debug)]
-#[command(name = "rustaoc")]
-#[command(about = "Run Advent of Code solutions", long_about = None)]
-pub struct Args {
-    /// Specific day to run (1-25). If not provided, runs all days
-    #[arg(short, long)]
-    pub day: Option<u8>,
-
-    /// Run only part 1 (if neither --part1 nor --part2 is specified, both run)
-    #[arg(long, conflicts_with = "part2")]
-    pub part1: bool,
-
-    /// Run only part 2 (if neither --part1 nor --part2 is specified, both run)
-    #[arg(long, conflicts_with = "part1")]
-    pub part2: bool,
-
-    /// Run days concurrently
-    #[arg(short, long, default_value_t = false)]
-    pub concurrent: bool,
-
-    /// Benchmark each selected part 1 to 255 times, after one warm-up
-    #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..=255), conflicts_with = "concurrent")]
-    pub benchmark: Option<u8>,
-}
-
-impl Args {
-    /// Returns (should_run_part1, should_run_part2)
-    pub fn parts_to_run(&self) -> (bool, bool) {
-        match (self.part1, self.part2) {
-            (true, false) => (true, false), // --part1 only
-            (false, true) => (false, true), // --part2 only
-            _             => (true, true),  // default: both
-        }
-    }
-}
-
-pub fn load_input(day: u8) -> String {
-    const YEAR_ROOT: &str = env!("CARGO_MANIFEST_DIR");
-    let file_path = format!(r"{}\src\inputs\day{:02}", YEAR_ROOT, day);
-
-    let result = std::fs::read_to_string(&file_path);
-
-    match result {
-        Ok(content) => return content,
-        Err(_) => panic!("Failed to read input file '{}' for day:{}", file_path, day),
-    }
-}
-
-pub struct DayRunner {
-    pub day: u8,
-    pub name: &'static str,
-    pub part1: fn(&str) -> String,
-    pub part2: fn(&str) -> String,
-}
-
-impl DayRunner {
-    pub fn run(&self, input: &str, part1: bool, part2: bool) {
-        if part1 {
-            let started = Instant::now();
-            let answer = (self.part1)(input);
-            let elapsed = started.elapsed();
-            println!("Day{:02} Part 1: {} ({})", self.day, answer, PrettyDuration(elapsed));
-        }
-
-        if part2 {
-            let started = Instant::now();
-            let answer = (self.part2)(input);
-            let elapsed = started.elapsed();
-            println!("Day{:02} Part 2: {} ({})", self.day, answer, PrettyDuration(elapsed));
-        }
-    }
-}
-
-/// Local wrapper for pretty-printing durations.
-pub struct PrettyDuration(pub Duration);
-
-impl Display for PrettyDuration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let nanos = self.0.as_nanos();
-        let (value, unit) = if nanos >= 1_000_000_000  { (nanos as f64 / 1_000_000_000.0, "s") }
-                                       else if nanos >= 1_000_000 { (nanos as f64 / 1_000_000.0, "ms") }
-                                       else if nanos >= 1_000     { (nanos as f64 / 1_000.0, "µs") }
-                                       else                       { (nanos as f64, "ns") };
-
-        let mut s = format!("{:.2}", value);
-
-        if s.contains('.') {
-            while s.ends_with('0') { s.pop(); }
-            if s.ends_with('.')    { s.pop(); }
-        };
-
-        return write!(f, "{}{}", s, unit);
-    }
-}
+use crate::{duration::PrettyDuration, runner::DayRunner};
+use std::{collections::HashMap, fmt::Display, hint::black_box, time::{Duration, Instant}};
 
 #[derive(Debug)]
 pub struct Benchmark {
@@ -133,7 +37,7 @@ impl Benchmark {
 
     pub fn measure(&mut self, day: &DayRunner, input: &str, part1: bool, part2: bool) {
         self.current_run = 0;
-        day.run(input, part1, part2);
+        let warmup = day.run(input, part1, part2);
 
         while self.next_run().is_some() {
             if part1 {
@@ -149,6 +53,11 @@ impl Benchmark {
                 let elapsed = started.elapsed();
                 self.record(day.day, None, Some(elapsed));
             }
+        }
+
+        if let Some(results) = self.results.get_mut(&day.day) {
+            if part1 { results.part1.warmup = warmup.0; }
+            if part2 { results.part2.warmup = warmup.1; }
         }
     }
 }
@@ -189,34 +98,49 @@ impl BenchmarkDayResults {
 }
 
 #[derive(Debug, Default)]
-pub struct BenchmarkDayPartResults(Vec<BenchmarkRunResult>);
+pub struct BenchmarkDayPartResults {
+    warmup: Option<Duration>,
+    runs: Vec<BenchmarkRunResult>,
+}
 
 impl BenchmarkDayPartResults {
     pub fn new(times: u8) -> Self {
-        return Self(Vec::with_capacity(usize::from(times)));
+        return Self {
+            warmup: None,
+            runs: Vec::with_capacity(usize::from(times)),
+        };
     }
 
     pub fn record(&mut self, duration: Duration) {
-        self.0.push(BenchmarkRunResult(duration));
+        self.runs.push(BenchmarkRunResult(duration));
+    }
+
+    pub fn warmup(&self) -> Option<Duration> {
+        return self.warmup;
+    }
+
+    /// Measured runs in execution order, excluding the warm-up.
+    pub fn runs(&self) -> &[BenchmarkRunResult] {
+        return &self.runs;
     }
 
     pub fn len(&self) -> usize {
-        return self.0.len();
+        return self.runs.len();
     }
 
     pub fn is_empty(&self) -> bool {
-        return self.0.is_empty();
+        return self.runs.is_empty();
     }
 
     pub fn min(&self) -> Option<Duration> {
-        return self.0
+        return self.runs
                    .iter()
                    .map(|run| run.0)
                    .min();
     }
 
     pub fn max(&self) -> Option<Duration> {
-        return self.0
+        return self.runs
                    .iter()
                    .map(|run| run.0)
                    .max();
@@ -226,7 +150,7 @@ impl BenchmarkDayPartResults {
     pub fn avg(&self) -> Option<Duration> {
         if self.is_empty() { return None; }
 
-        let total_nanos: u128 = self.0.iter().map(|run| run.0.as_nanos()).sum();
+        let total_nanos: u128 = self.runs.iter().map(|run| run.0.as_nanos()).sum();
         let average = total_nanos / self.len() as u128;
 
         return Some(Duration::new(
@@ -237,7 +161,7 @@ impl BenchmarkDayPartResults {
 
     /// Even sample counts use the midpoint, rounded down to whole nanoseconds.
     pub fn median(&self) -> Option<Duration> {
-        let mut durations: Vec<_> = self.0
+        let mut durations: Vec<_> = self.runs
                                                   .iter()
                                                   .map(|run| run.0)
                                                   .collect();
@@ -275,36 +199,26 @@ impl Display for BenchmarkRunResult {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub fn set_warmup(benchmark: &mut Benchmark, day: u8, part: u8, warmup: Option<Duration>) {
+        let results = benchmark.results.get_mut(&day).expect("record measured runs before setting the warm-up");
+        match part {
+            1 => results.part1.warmup = warmup,
+            2 => results.part2.warmup = warmup,
+            _ => panic!("invalid benchmark part: {}", part),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use crate::runner::test_support::*;
 
     mod unfinished_day {
         include!("dayTemplate.rs");
-    }
-
-    const INPUT: &str = "  raw puzzle input\r\n\n";
-
-    thread_local! {
-        static PART1_CALLS: Cell<usize> = const { Cell::new(0) };
-        static PART2_CALLS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    fn counting_day(day: u8) -> DayRunner {
-        DayRunner {
-            day,
-            name: "counting",
-            part1: |input| {
-                assert_eq!(input, INPUT);
-                PART1_CALLS.set(PART1_CALLS.get() + 1);
-                "one".to_string()
-            },
-            part2: |input| {
-                assert_eq!(input, INPUT);
-                PART2_CALLS.set(PART2_CALLS.get() + 1);
-                "two".to_string()
-            },
-        }
     }
 
     #[test]
@@ -319,18 +233,6 @@ mod tests {
 
         let mut benchmark = Benchmark::new(1);
         benchmark.measure(&day, INPUT, true, true);
-    }
-
-    #[test]
-    fn runner_calls_only_selected_parts_with_unchanged_input() {
-        for (part1, part2) in [(true, false), (false, true), (true, true), (false, false)] {
-            PART1_CALLS.set(0);
-            PART2_CALLS.set(0);
-            counting_day(1).run(INPUT, part1, part2);
-
-            assert_eq!(PART1_CALLS.get(), usize::from(part1));
-            assert_eq!(PART2_CALLS.get(), usize::from(part2));
-        }
     }
 
     #[test]
@@ -350,6 +252,8 @@ mod tests {
                 let results = &benchmark.results[&1];
                 assert_eq!(results.part1.len(), if part1 { usize::from(times) } else { 0 });
                 assert_eq!(results.part2.len(), if part2 { usize::from(times) } else { 0 });
+                assert_eq!(results.part1.warmup.is_some(), part1);
+                assert_eq!(results.part2.warmup.is_some(), part2);
             }
         }
     }
@@ -384,13 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn benchmark_and_concurrent_arguments_conflict() {
-        let error = Args::try_parse_from(["rustaoc", "--benchmark", "2", "--concurrent"])
-            .unwrap_err();
-        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
-    }
-
-    #[test]
     fn empty_parts_have_no_statistics() {
         let results = BenchmarkDayPartResults::default();
         assert_eq!(results.min(), None);
@@ -415,7 +312,7 @@ mod tests {
         assert_eq!(results.median(), Some(Duration::from_nanos(5)));
         assert_eq!(
             results
-                .0
+                .runs
                 .iter()
                 .map(|run| run.0.as_nanos())
                 .collect::<Vec<_>>(),
@@ -455,14 +352,5 @@ mod tests {
         assert!(day2.part1.is_empty());
         assert_eq!(day2.part2.len(), 255);
         assert_eq!(day2.part2.avg(), Some(Duration::from_nanos(256)));
-    }
-
-    #[test]
-    fn benchmark_argument_requires_between_1_and_255_runs() {
-        for value in ["0", "256"] {
-            assert!(Args::try_parse_from(["rustaoc", "--benchmark", value]).is_err());
-        }
-        let args = Args::try_parse_from(["rustaoc", "--benchmark", "255"]).unwrap();
-        assert_eq!(args.benchmark, Some(255));
     }
 }

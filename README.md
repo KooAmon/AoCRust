@@ -114,9 +114,14 @@ Use `--benchmark N` (or `-b N`) to measure each selected part 1-255 times. Relea
 ```powershell
 cargo run --release -- --benchmark 100
 cargo run --release -- --day 1 --part1 --benchmark 100
+cargo run --release -- --day 1 --benchmark 100 --graph
 ```
 
 Each day loads its input once and runs one warm-up, which prints the answers with their usual timings but is excluded from the summary. The measured runs do not print their answers. The final summary shows the sample count, minimum, maximum, average, and median for each selected day and part. Input loading and console output are outside the measured sections. Benchmarking cannot be combined with `--concurrent`.
+
+Add `--graph` to display a dashboard after measurement instead of printing the final summary. A scrollable day/part list sits beside the selected part's statistics and line chart, so the display fits one terminal screen regardless of the number of runs. Use Up/Down or `j`/`k` to select a part, Home/End to jump to the first/last part, and `q`, Esc, or Ctrl-C to exit. The dashboard resizes with the terminal and restores the previous screen on exit.
+
+The X-axis shows every run in execution order and the Y-axis shows elapsed time. The yellow `W` point marks the warm-up, which stays out of the statistics. No samples are averaged or dropped, though nearby points can share screen cells. These plots help reveal warm-up/cache patterns and timing spikes. Rendering and navigation happen after all measurements and never rerun puzzle code. `--graph` requires an interactive terminal; omit it for redirected output and plain-text statistics.
 
 ### How to Update a part of a day
 
@@ -151,4 +156,4 @@ pub fn part2(input: &str) -> String {
 }
 ```
 
-The shared runner loads input once per day, passes it unchanged to the selected parts, and handles day numbers, timing, concurrent execution, and benchmarking. Registration stays in `main.rs` as `aoc_days!(day01, day02, ...)`.
+Shared framework code is separated into `args.rs` for CLI options, `runner.rs` for input loading and day execution, `duration.rs` for duration formatting, `benchmark.rs` for measurement and statistics, and `benchmark_ui.rs` for the Ratatui dashboard. The dashboard reads benchmark results without changing them. `main.rs` orchestrates execution modes and keeps registration as `aoc_days!(day01, day02, ...)`. `Rust-Prep.ps1` synchronizes these shared modules from the template without overwriting puzzle solutions or day registrations.

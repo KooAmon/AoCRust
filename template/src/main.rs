@@ -1,4 +1,10 @@
-use crate::utils::{Args, Benchmark, DayRunner, load_input};
+mod args;
+mod benchmark;
+mod benchmark_ui;
+mod duration;
+mod runner;
+
+use crate::{args::Args, benchmark::Benchmark, runner::{DayRunner, load_input}};
 use clap::Parser;
 
 // Macro to automatically generate module declarations and runners
@@ -6,8 +12,6 @@ macro_rules! aoc_days {
     ($($day:ident),*) => {
         // Module declarations
         $(mod $day;)*
-
-        mod utils;
 
         #[tokio::main]
         async fn main() {
@@ -55,8 +59,16 @@ macro_rules! aoc_days {
                     benchmark.measure(&runner, &input, part1, part2);
                 }
 
-                println!("\nBenchmark results:");
-                print!("{}", benchmark);
+                if args.graph {
+                    if let Err(error) = benchmark_ui::show_dashboard(&benchmark) {
+                        eprintln!("Error: Failed to display benchmark dashboard: {}", error);
+
+                        std::process::exit(1);
+                    }
+                } else {
+                    println!("\nBenchmark results:");
+                    print!("{}", benchmark);
+                }
             } else if args.concurrent {
                 // Run each day concurrently
                 let tasks: Vec<_> = days_to_run.into_iter()

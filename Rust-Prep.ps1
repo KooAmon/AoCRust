@@ -73,15 +73,6 @@ function New-Year {
     Set-Content -Path $cargoTomlPath -Value $cargoTomlContent
     Write-Host " - Done"
 
-    #   Create new utility file from template
-    $utilTemplatePath = Join-Path $yearPath "src\utils.rs"
-    $utilTemplate = Get-Content -Path $utilTemplatePath
-    $utilTemplate = $utilTemplate -replace "XXXyearXXX", $year
-    $utilPath = Join-Path $yearPath "src\utils.rs"
-    Write-Host "`tutils.rs: $utilTemplatePath" -NoNewline
-    Set-Content -Path $utilPath -Value $utilTemplate
-    Write-Host " - Done"
-
     Write-Host "Year $year setup: Complete"
 }
 
@@ -146,18 +137,25 @@ function New-DayInput {
     Write-Host " - Done"
 }
 
-function Test-Utils {
+function Sync-SharedModules {
     param (
         [parameter(Mandatory)][int] $year
     )
 
-    #   Copy utility file from template if diff with year's utility file
-    $utilTemplatePath = Join-Path $templatePath "src\utils.rs"
-    $utilYearPath = Join-Path $yearPath "src\utils.rs"
-    if ((Compare-Object (Get-Content -Path $utilTemplatePath) (Get-Content -Path $utilYearPath)).count -eq 0) { return }
+    foreach ($file in $sharedModuleFiles) {
+        $moduleTemplatePath = Join-Path $templatePath "src\$file"
+        $moduleYearPath = Join-Path $yearPath "src\$file"
+        $templateContent = Get-Content -LiteralPath $moduleTemplatePath -Raw -ErrorAction Stop
 
-    Write-Host "Utility file: Updating $utilYearPath" -NoNewline
-    Copy-Item -Path $utilTemplatePath -Destination $utilYearPath -Force
+        if (Test-Path -LiteralPath $moduleYearPath -PathType Leaf) {
+            $yearContent = Get-Content -LiteralPath $moduleYearPath -Raw -ErrorAction Stop
+            if ($templateContent.Replace("`r`n", "`n") -ceq $yearContent.Replace("`r`n", "`n")) { continue }
+        }
+
+        Write-Host "Shared module: Updating $moduleYearPath" -NoNewline
+        Copy-Item -LiteralPath $moduleTemplatePath -Destination $moduleYearPath -Force -ErrorAction Stop
+        Write-Host " - Done"
+    }
 }
 
 Test-Params -day $day -year $year
@@ -165,6 +163,7 @@ Test-Params -day $day -year $year
 $templatePath = Join-Path $PSScriptRoot 'template'
 $yearPath = Join-Path $PSScriptRoot "rustaoc$year"
 $inputPath = Join-Path $yearPath "src\inputs"
+$sharedModuleFiles = @('args.rs', 'benchmark.rs', 'benchmark_ui.rs', 'duration.rs', 'runner.rs')
 
 $dayPath = if ($day -lt 10) { Join-Path $yearPath "src\day0$day.rs" }
            else             { Join-Path $yearPath "src\day$day.rs" }
@@ -180,4 +179,4 @@ else                       { Write-Host "Day $day file: Already exists at $dayPa
 if (!(Test-Path $dayInputPath)) { New-DayInput -day $day -year $year }
 else                            { Write-Host "Day $day input: Already exists at $dayInputPath" }
 
-Test-Utils -year $year
+Sync-SharedModules -year $year
